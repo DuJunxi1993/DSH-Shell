@@ -87,6 +87,14 @@ public enum Preflight {
         let resolved = inet_addr(host)
         addr.sin_addr.s_addr = resolved == INADDR_NONE ? INADDR_ANY : resolved
 
+        // A blocking `connect` to a listener whose accept queue is full waits
+        // out the kernel's SYN retry timeout (~8s here), which turns this
+        // probe into an apparent hang and pushes a bounded wait past its
+        // deadline. Use a non-blocking connect with a short poll instead: a
+        // timeout is "unknown", which already counts as not free.
+        let flags = fcntl(fd, F_GETFL, 0)
+        if flags >= 0 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
+
         errno = 0
         let connected = withUnsafePointer(to: &addr) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
@@ -94,7 +102,17 @@ public enum Preflight {
             }
         }
         if connected == 0 { return false }          // something is listening
-        return errno == ECONNREFUSED               // nothing is; anything else is unknown
+        if errno == ECONNREFUSED { return true }    // nothing is
+        guard errno == EINPROGRESS else { return false }
+
+        var descriptor = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+        guard poll(&descriptor, 1, 100) > 0 else { return false }
+        var soError: Int32 = 0
+        var length = socklen_t(MemoryLayout<Int32>.size)
+        guard getsockopt(fd, SOL_SOCKET, SO_ERROR, &soError, &length) == 0 else {
+            return false
+        }
+        return soError == ECONNREFUSED
     }
 
     /// Refuse to spawn over a port someone else owns, and say what to do
