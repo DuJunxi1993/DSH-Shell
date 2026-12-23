@@ -24,7 +24,10 @@ This first milestone delivers the **main panel only** — the WKWebView pointing
 | `launchMode == .attach` fallback (probe the configured loopback port only) | ✅ |
 | App icon, transparent titlebar, floating status badge | ✅ |
 | Preferences (binary path, listen host/port, trusted hosts, timeouts, auto-restart) | ✅ |
-| dsh **desktop host contract** — `data-platform=darwin` + `dshDesktopBoot` + `dshDesktop` | ✅ real dsh 0.2.0-rc.2: UI boots, 48px top clearance reserved, 4 drag regions, 0 page errors |
+| dsh **desktop host contract** — `data-platform=darwin` + `dshDesktopBoot` + `dshDesktop` | ✅ real dsh 0.2.0-rc.2 and 0.3.0-rc.4: UI boots, 48px top clearance reserved, 4 drag regions, 0 page errors |
+| Native full-screen layout sync — `html[data-fullscreen]` from the real `NSWindow` | ✅ re-applied on enter/exit and after reloads; sidebar/overlay full-screen CSS branches take effect |
+| Native macOS vibrancy sidebar — `NSVisualEffectView(.sidebar)` + transparent WKWebView | ✅ matches Electron desktop's `vibrancy: "sidebar"`; dsh's translucent darwin sidebar shows blurred desktop/windows behind it, while loading/error and centre column stay opaque |
+| WebKit collapsed Session-panel island width workaround | ✅ WebKit grid-item max-content quirk; collapsed spans pinned to 0 via `[data-session-panel-toggle] [data-collapsed]` |
 | Native window drag from dsh's `[data-window-drag]` rows | ✅ WebKit has no `-webkit-app-region`, so `mousedown` is forwarded to `performWindowDragWithEvent:` |
 | Native shortcuts — the chords dsh has bound, plus page zoom's reserved chords | ✅ 17 chords across 28 commands; ⌘=/⌘- are claimed for page zoom before dsh's font-size shortcuts can see them. Everything else stays with AppKit/WebKit, so ⌘C/⌘V/⌘X and typing still work |
 | Device-local shortcut preferences, dsh's real document/edit shapes | ✅ `keybindings.json`, conflict-checked, corrupt files reported not overwritten |
@@ -88,7 +91,7 @@ From a fresh clone, with no manual steps. It runs the syntax check on both injec
 ```
 ==> built macos/build/Release/DerivedData/Build/Products/Release/DSHShell.app
     size:      2.2M
-    version:   0.2.0
+    version:   0.3.0
     bundle id: ai.deepseek.dsh-shell
       ok   bridge.js
       ok   dsh_desktop_bridge.js

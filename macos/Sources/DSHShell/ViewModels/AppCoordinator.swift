@@ -47,6 +47,12 @@ final class AppCoordinator: ObservableObject {
     /// that needs "show the window" must go through ``showMainWindow()``.
     private(set) weak var mainWindow: NSWindow?
 
+    /// The last window whose backing was cleared for the vibrancy backdrop.
+    /// SwiftUI can re-create the `NSWindow` after the user closes it, and the
+    /// fresh one is opaque again, so this is kept weakly and re-applied per
+    /// identity.
+    private weak var backdropWindow: NSWindow?
+
     /// Brings the main scene back, whatever state it is in.
     ///
     /// Captured from `ShellScene`, where `@Environment(\.openWindow)` resolves
@@ -144,6 +150,7 @@ final class AppCoordinator: ObservableObject {
     /// attempt the best-effort actor cleanup.
     func shutdownBlocking() {
         desktopBridge.removeKeyMonitor()
+        desktopBridge.removeFullscreenObservers()
         lifecycleRunning = false
         lifecycleTask?.cancel()
         lifecycleTask = nil
@@ -238,7 +245,16 @@ final class AppCoordinator: ObservableObject {
     func attach(window: NSWindow?) {
         mainWindow = window
         guard let window else { return }
+        if backdropWindow !== window {
+            // A transparent window is what lets the sidebar's NSVisualEffectView
+            // sample the desktop behind the window; the non-ready screens paint
+            // their own opaque background over it.
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            backdropWindow = window
+        }
         MainWindowCloseInterceptor.shared.install(on: window)
+        desktopBridge.observeWindow(window)
     }
 
     /// Adopts the scene's own `openWindow` action, supplied by `ShellScene`.

@@ -53,6 +53,13 @@ final class DshDesktopBridge: NSObject {
     /// Set while the native key monitor is active, so it can be released.
     private var keyMonitor: Any?
 
+    /// The window whose full-screen transitions dsh needs to hear about, with
+    /// the notification tokens that watch it. dsh's macOS layout branches on
+    /// `html[data-fullscreen]`, which only the host can know.
+    private weak var observedWindow: NSWindow?
+    private var fullscreenObservers: [NSObjectProtocol] = []
+    private var lastFullscreenState: Bool?
+
     // MARK: - Injection
 
     /// Whether the bridge is in effect. `false` means dsh is running as a plain
@@ -121,6 +128,63 @@ final class DshDesktopBridge: NSObject {
         active = true
         Log.info("dsh desktop bridge attached (notifications: \(permission))")
         refreshNotificationPermission()
+    }
+
+    // MARK: - Native full-screen state
+
+    /// Mirror the owning window's full-screen state into the page.
+    ///
+    /// dsh's macOS styles read `html[data-fullscreen]` for the sidebar's top
+    /// strip, the opaque full-screen sidebar fill, and overlay clearance. dsh
+    /// never sets the attribute itself — the desktop preload is expected to —
+    /// so without this the window is in native full-screen while the page
+    /// still lays out as windowed (traffic-light inset kept, 48px clearance
+    /// kept, toggle on the wrong side).
+    ///
+    /// Called from `AppCoordinator.attach(window:)`, which SwiftUI invokes
+    /// repeatedly; observing an already-observed window is a no-op.
+    func observeWindow(_ window: NSWindow) {
+        guard observedWindow !== window else { return }
+        removeFullscreenObservers()
+        observedWindow = window
+        let center = NotificationCenter.default
+        let names: [Notification.Name] = [
+            NSWindow.willEnterFullScreenNotification,
+            NSWindow.didEnterFullScreenNotification,
+            NSWindow.willExitFullScreenNotification,
+            NSWindow.didExitFullScreenNotification,
+        ]
+        fullscreenObservers = names.map { name in
+            center.addObserver(forName: name, object: window, queue: .main) {
+                [weak self] _ in MainActor.assumeIsolated { self?.syncFullscreenState() }
+            }
+        }
+        syncFullscreenState()
+    }
+
+    func removeFullscreenObservers() {
+        for token in fullscreenObservers {
+            NotificationCenter.default.removeObserver(token)
+        }
+        fullscreenObservers.removeAll()
+        observedWindow = nil
+    }
+
+    /// Push the current state into the page. Also called when a navigation
+    /// finishes, because a reload creates a new document and the attribute
+    /// does not survive it.
+    func syncFullscreenState() {
+        guard let webView else { return }
+        let window = observedWindow ?? webView.window
+        let fullscreen = window?.styleMask.contains(.fullScreen) ?? false
+        if lastFullscreenState != fullscreen {
+            lastFullscreenState = fullscreen
+            Log.info("window fullscreen -> \(fullscreen)")
+        }
+        let flag = fullscreen ? "true" : "false"
+        webView.evaluateJavaScript(
+            "window.__dshShellDesktop && window.__dshShellDesktop.setFullscreen(\(flag))"
+        ) { _, _ in }
     }
 
     /// What the shim reports before macOS has been asked, and until it answers.

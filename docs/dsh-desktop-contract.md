@@ -378,3 +378,104 @@ shortcutsGet {"id":"2","definitions":[{"id":"fixed.move",...}]}
 工具自建隔离 `DSH_HOME`（不触碰 `~/.dsh`），自行 spawn `dsh web`，**只 kill 自己捕获的 PID**，结束时断言端口释放。
 
 > **安全约束**：本仓库任何代码都不得按名字杀进程。`windows/AGENTS.md` 规则 1 记录了前一个 agent 用 `pkill -f dsh` 杀掉自己所在宿主进程的事故。实测前须确认无其他 dsh 在运行——`bili` 代理（端口 18787）是机器级共享的，第二个 dsh 会 attach 到已有的那个而非失败，会静默改变本次行为。
+
+---
+
+## 八、`0.3.0-rc.4` 复核（2026-12-23）
+
+本机 `@deepseek-ai/dsh@0.3.0-rc.4` 重新用 `dsh-probe --only darwinAppBridge` 跑过真实桥接（`STUB_BRIDGE_PATH` 未覆盖，加载仓库内 `macos/Sources/DSHShell/Bridge/dsh_desktop_bridge.js`）：
+
+- `html[data-platform=darwin]` 生效，Web UI 正常启动；boot 卡消失，`pageErrors: []`。
+- `dshDesktop.protocolVersion` 仍为 `1`；`dshDesktopBoot.ready()` 仍被调用并 resolve；`keyboard` / `shortcuts` 的消息序列正常。
+- 48px 顶部 clearance（`--dsh-frame-top-clearance: 48px`）与 4 个 `[data-window-drag]` 区域仍然成立。
+- `-webkit-app-region` 依然不受 WKWebView 支持（`false`），原生拖拽转发仍必需。
+
+### 新增 / 变化的桌面桥接能力
+
+`0.3.0-rc.4` 在 `dshDesktop` 上新增了若干**可选**载体；缺省时 UI 走 Web 回退，但有一处旧形状会直接失效：
+
+| 能力 | 新契约 | 壳的处理 |
+|---|---|---|
+| `deviceInfo` | `() => Promise<string>` | 已改为函数并返回当时环境字符串；旧形状是普通对象，`settings-account` 的联系表单调用 `deviceInfo()` 会抛错并丢掉设备信息 |
+| `fileActions` | `save()` / `readClipboardImage()` | 缺省时 `BrowserFileActions` 走浏览器下载/剪贴板回退 |
+| `fileDrag` | 原生文件拖拽准备/释放协议 | 缺省时 `FileTransfers` 走浏览器 `File` 拖拽回退 |
+| `updates` | 更新状态/安装接口 | 缺省时设置页不显示更新操作 |
+| `browser` | 原生隔离浏览器 guest 协议 | 缺省时侧栏浏览器用 iframe/约 Web 回退 |
+| `textures` | 共享纹理桥接 | 缺省时相关消费者拿不到 `sharedTexture`，不影响 Web UI 启动 |
+| `html[data-fullscreen]` | 仍由宿主维护，不是 dsh 自己设置 | 见下 |
+
+上游还通过 `'dshDesktop' in globalThis` 判断桌面环境（analytics 政策流、account onboarding、chat transcript 默认标准模式、plugin manager 与 models 设置页的桌面文案）；这些分支不依赖额外桥接方法。
+
+### 本次壳层同步
+
+1. **原生全屏状态同步**：`DshDesktopBridge` 监听所属 `NSWindow` 的
+   `didEnterFullScreenNotification` / `didExitFullScreenNotification`，通过
+   `window.__dshShellDesktop.setFullscreen(bool)` 把真实状态写到
+   `html[data-fullscreen]`；并在每次 `WKWebView` navigation finish 后补推一次，
+   覆盖重载产生的新文档。此前壳从不设置该属性，导致原生全屏下 dsh 仍保留
+   48px 顶部让位与侧栏交通灯 inset（sidebar top strip、opaque fill、sidebar-right
+   toggle 位置的 `[data-fullscreen]` CSS 分支全部不生效）。
+
+2. **WebKit 折叠会话面板宽度 workaround**（临时，待上游修）：
+   `dsh-client-ui-session-panel` 的 `Collapse` 用
+   `.collapse { display: grid; grid-template-columns: 0fr }` 折叠活动岛。
+   WebKit 中作为 flex item 的 grid 容器仍以内容 max-content 作为自动最小宽度，
+   收起态下不可见 span 仍占约 406px，把 header 的切换按钮从约 28px 撑到约
+   434px（Chromium/WebView2 正常）。`min-width: 0` 单独无效；在 `bridge.js`
+   注入
+
+   ```css
+   [data-session-panel-toggle] [data-collapsed] { width: 0; min-width: 0; }
+   ```
+
+   仅作用于 dsh 语义属性 `data-session-panel-toggle` 下的 `data-collapsed`
+   元素，保留展开动画与展开宽度。WKWebView 合成页面实测收起态各 part 宽度
+   为 0（`min-width` alone 仍为原内容宽）；真实页面加载后同样生效。
+
+---
+
+## 九、macOS 原生 vibrancy 侧栏接通（2026-12-23）
+
+官方基于 Electron 的 desktop 主窗口配置是：
+
+```js
+titleBarStyle: "hiddenInset",
+trafficLightPosition: { x: 16, y: 18 },
+vibrancy: "sidebar",
+visualEffectState: "active",
+backgroundColor: "#00000000",
+```
+
+Electron 另有在窗口最小化/隐藏时清掉 vibrancy、恢复显示时再装回的 workaround；
+当前 WKWebView 壳未模拟这一步（材质由系统窗口服务器管理）。`spawn dsh web`
+本身不妨碍复现这一特性：dsh 的 Web CSS 已经包含配合逻辑：
+
+- `html[data-platform=darwin]`、`html[data-platform=darwin] body` 背景透明；
+- `.frame` 背景透明，`.centerCol` / `.rightbarCol` 自己画不透明的 `--dsw-alias-bg-base`；
+- 侧栏只铺半透明的 `--dsw-specific-sidebar-tint` 和上下 wash，明确把「窗口材质」留给宿主；
+- `@media (prefers-reduced-transparency: reduce)` 有 90% 不透明度的回退。
+
+缺的三处都在 WKWebView 宿主侧，已补齐：
+
+1. `ShellScene` 在 `.ready` 状态用 `NSVisualEffectView`（`material = .sidebar`、
+   `blendingMode = .behindWindow`、`state = .active`，对应 Electron 的
+   `vibrancy: "sidebar"` + `visualEffectState: "active"`）作背景；loading / error 等
+   非 ready 状态继续用不透明的 `windowBackgroundColor`，不会漏出桌面。
+2. `AppCoordinator.attach(window:)` 对每个新 `NSWindow` 设置 `isOpaque = false`、
+   `backgroundColor = .clear`，这是 `behindWindow` 材质能采样窗口后方的前提；
+   窗口被关闭后由 SwiftUI 重建时会按新对象重新设置。
+3. `WebSurfaceView` 让 `WKWebView` 真正透明：`underPageBackgroundColor = .clear`，
+   并通过 KVC key `drawsBackground` 关闭 WebKit 私有 `_setDrawsBackground:`。
+   调用前先检查 selector，若未来 macOS 移除该访问器，则记录错误并退回普通不透明
+   webview，而不是抛 `NSUnknownKeyException`。实测只设 `underPageBackgroundColor`
+   不够：页面透明处的 `takeSnapshot` 仍是不透明白色（alpha=255）；关闭
+   `drawsBackground` 后同一位置 alpha=0，能看到后方材质。
+
+验证：
+
+- 合成 WKWebView（NSVisualEffectView 位于透明 WKWebView 背后，页面红块外透明）快照：
+  未关 `drawsBackground` 时红块外为不透明白；关闭后红块外 alpha=0，红块保持不透明。
+- 真实 `dsh@0.3.0-rc.4` 的 Debug `.app` 启动后屏幕截图：侧栏能透出后方窗口/桌面的
+  模糊内容，中心列保持不透明；在关闭第三方主题插件、使用 dsh 官方外观时同样成立。
+- 原生全屏下 dsh 自己会把侧栏切到不透明 fullscreen fill（`html[data-fullscreen]`
+  已有同步），此时材质被侧栏遮住，不冲突。

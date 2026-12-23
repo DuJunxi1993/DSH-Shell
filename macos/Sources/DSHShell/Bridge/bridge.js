@@ -108,6 +108,39 @@
   // page's style attributes on every tick, which was a forced style recalc up
   // to 2.5 times a second during a conversation.
 
+  // ---- WebKit layout workaround: collapsed Session-panel island ----
+  // `@deepseek-ai/dsh-client-ui-session-panel` folds its activity-island
+  // fragments with `.collapse { display:grid; grid-template-columns:0fr }`.
+  // In WebKit (WKWebView and Safari) a flex item that is itself a grid
+  // container still reports its content's max-content width as its automatic
+  // minimum, so the collapsed spans keep 76+86+…=406px of invisible width and
+  // the toggle button grows to 434px instead of 28px, squeezing the header.
+  // Chromium/WebView2 shrink them correctly.
+  //
+  // `min-width:0` alone does NOT fix it here (measured in this WebKit); the
+  // collapsed width itself has to be pinned to 0. The selector uses dsh's
+  // semantic `data-session-panel-toggle` attribute rather than a hashed CSS
+  // module class, which changes every build. Scoped to the collapsed state so
+  // the expanded animation and glyph/island widths are untouched. Remove this
+  // once the upstream component fixes the WebKit case.
+  function installWebKitLayoutFixes() {
+    if (document.getElementById('dsh-shell-webkit-fixes')) { return false; }
+    var style = document.createElement('style');
+    style.id = 'dsh-shell-webkit-fixes';
+    style.textContent =
+      '[data-session-panel-toggle] [data-collapsed] { width: 0; min-width: 0; }';
+    var parent = document.head || document.documentElement;
+    if (parent) {
+      parent.appendChild(style);
+    } else {
+      document.addEventListener('DOMContentLoaded', function () {
+        (document.head || document.documentElement).appendChild(style);
+      }, { once: true });
+    }
+    return true;
+  }
+  installWebKitLayoutFixes();
+
   // ---- probe: report DOM candidates for native-side selector tuning ----
   function probeCandidates() {
     var out = { headings: [], buttons: [], inputs: [], running: false, layout: null };

@@ -75,5 +75,29 @@ final class ResourceLocatorTests: XCTestCase {
         // `evaluateJavaScript` call lands on about:blank and is gone by the time
         // the real document exists.
         XCTAssertTrue(source.contains("installDragForwarding()"))
+        // dsh 0.3.0-rc.4's contact form calls `dshDesktop.deviceInfo()` as a
+        // function; and native full-screen has to be pushed in by the host.
+        XCTAssertTrue(source.contains("deviceInfo: function"))
+        XCTAssertTrue(source.contains("setFullscreen: function"))
+    }
+
+    func testTheBridgeScriptCarriesTheWebKitCollapseWorkaround() throws {
+        // Read the source from this checkout rather than `Bundle.main`, so the
+        // assertion actually runs under `swift test` (the resource-bundle test
+        // above is skipped there because the bare test runner has no app
+        // bundle to search). The built-product copy is still asserted by
+        // `testTheBridgeScriptIsPresentInTheBuiltProduct` when run in the app.
+        let macos = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let url = macos.appendingPathComponent("Sources/DSHShell/Bridge/bridge.js")
+        let source = try String(contentsOf: url, encoding: .utf8)
+        // WebKit does not shrink the collapsed session-panel spans; pinning
+        // the width is the fix, keyed to dsh's semantic toggle attribute so a
+        // rebuilt CSS-module hash does not silently drop it.
+        XCTAssertTrue(source.contains("data-session-panel-toggle"))
+        XCTAssertTrue(source.contains("width: 0; min-width: 0;"))
+        XCTAssertTrue(source.contains("installWebKitLayoutFixes()"))
     }
 }

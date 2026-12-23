@@ -153,6 +153,7 @@ struct WebSurfaceView: NSViewRepresentable {
         let view = WKWebView(frame: .zero, configuration: config)
         view.allowsBackForwardNavigationGestures = false
         view.translatesAutoresizingMaskIntoConstraints = false
+        makeWebViewBackingTransparent(view)
         // WKUIDelegate is implemented in pure ObjC (DSHObjCWebUIDelegate) so the
         // three optional selectors (`runJavaScriptConfirm/Alert/TextInputPanel…`)
         // are visible to the ObjC runtime regardless of Swift 6 strict
@@ -196,6 +197,25 @@ struct WebSurfaceView: NSViewRepresentable {
             ])
         }
         return view
+    }
+
+    /// Let dsh's transparent darwin document reveal the window material.
+    ///
+    /// `underPageBackgroundColor` alone is not enough: the WKWebView still
+    /// fills an opaque white backing behind the page unless its WebKit-private
+    /// `drawsBackground` flag is cleared. That was measured on this OS: without
+    /// it, transparent pixels snapshot opaque white even with the window's
+    /// backing cleared. The selector is checked first so a future WebKit that
+    /// removes it leaves a normal opaque webview instead of raising.
+    private func makeWebViewBackingTransparent(_ view: WKWebView) {
+        view.underPageBackgroundColor = .clear
+        let hasSetter = view.responds(to: NSSelectorFromString("_setDrawsBackground:"))
+            || view.responds(to: NSSelectorFromString("setDrawsBackground:"))
+        guard hasSetter else {
+            Log.error("WKWebView has no drawsBackground accessor; sidebar vibrancy will not show through its opaque backing")
+            return
+        }
+        view.setValue(false, forKey: "drawsBackground")
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {
@@ -297,6 +317,9 @@ extension WebSurfaceView.Coordinator {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         uiLogger.notice("nav.didFinish — url=\(webView.url?.absoluteString ?? "<none>", privacy: .public)")
+        // A new document loses `html[data-fullscreen]`; reapply the window's
+        // real state before dsh's layout settles.
+        desktopBridge?.syncFullscreenState()
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {

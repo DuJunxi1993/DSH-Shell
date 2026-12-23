@@ -155,6 +155,11 @@
   var desktop = {
     protocolVersion: 1,
 
+    /* 0.3.0-rc.4 added optional carriers (`fileActions`, `fileDrag`,
+       `updates`, `browser`, `textures`). They are deliberately absent: dsh
+       falls back to its Web implementations when a carrier is undefined.
+       `deviceInfo` is the one whose shape changed and had to be implemented. */
+
     keyboard: {
       /* Registers dsh's dispatcher. The returned function is how it
          unsubscribes; we do not need to do anything with it, but returning
@@ -203,11 +208,13 @@
       dispose: function () {}
     },
 
-    deviceInfo: {
-      platform: "macos",
-      runtime: "desktop",
-      /* Reported, not required. Useful when a dsh build starts branching on it. */
-      hostBridgeVersion: 1
+    /* dsh 0.3.0-rc.4 calls this as `dshDesktop.deviceInfo()` (on the contact
+       questionnaire) and expects a Promise<string>. It used to be a plain
+       object in this bridge; calling it then threw and the questionnaire
+       reported an empty device_info. The renderer UA is the same fallback a
+       plain browser reports when the shell omits this reader. */
+    deviceInfo: function () {
+      return Promise.resolve("DSH Shell; macOS desktop host; " + navigator.userAgent);
     }
   };
 
@@ -222,6 +229,19 @@
   window.__dshShellDesktop = {
     version: 1,
     mode: "darwinReal",
+
+    /* dsh's macOS full-screen layout keys off `html[data-fullscreen]`. It is a
+       host-maintained attribute (dsh only reads it): the native shell pushes
+       the window's real full-screen state here on enter/exit and after every
+       page load, so dsh drops the titlebar clearance and moves the sidebar
+       toggle into the traffic-light spot only when those lights are gone. */
+    setFullscreen: function (fullscreen) {
+      var root = document.documentElement;
+      if (!root) { return false; }
+      if (fullscreen) { root.setAttribute("data-fullscreen", ""); }
+      else { root.removeAttribute("data-fullscreen"); }
+      return !!fullscreen;
+    },
 
     /* Resolve a pending `shortcuts.get` / `shortcuts.edit`. */
     resolveShortcuts: function (id, ok, value) {

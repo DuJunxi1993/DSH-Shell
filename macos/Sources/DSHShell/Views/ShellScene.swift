@@ -80,9 +80,17 @@ struct ShellScene: View {
         }
     }
 
+    @ViewBuilder
     private var background: some View {
-        Color(nsColor: .windowBackgroundColor)
-            .ignoresSafeArea()
+        if case .ready = coordinator.state {
+            VibrancyBackdropView()
+                .ignoresSafeArea()
+        } else {
+            // Non-ready states keep the solid window colour, so startup and
+            // failure screens do not show desktop wallpaper through them.
+            Color(nsColor: .windowBackgroundColor)
+                .ignoresSafeArea()
+        }
     }
 
     /// Transient confirmation that appears at the loading view's position
@@ -112,5 +120,30 @@ struct ShellScene: View {
             guard !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: 0.5)) { showReadyToast = false }
         }
+    }
+}
+
+/// The window material behind dsh's transparent SPA surface.
+///
+/// Mirrors the public Electron desktop's `vibrancy: "sidebar"` plus
+/// `visualEffectState: "active"`. dsh's darwin stylesheet makes the document
+/// and frame transparent and tints the sidebar only translucently, expecting
+/// the host window to supply the blur behind it. Behind an opaque WKWebView
+/// that tint just reads flat; behind this view it is real desktop vibrancy.
+struct VibrancyBackdropView: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        configure(view)
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {
+        configure(view)
+    }
+
+    private func configure(_ view: NSVisualEffectView) {
+        view.material = .sidebar
+        view.blendingMode = .behindWindow
+        view.state = .active
     }
 }
